@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Physical AI Videos</title>
+<style>
+  :root {
+    --accent: #76b900;
+    --glass: rgba(20, 22, 20, .42);
+    --glass-border: rgba(255, 255, 255, .16);
+    --text: #f4f6f2;
+    --muted: rgba(244, 246, 242, .66);
+  }
+  * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; }
+  body {
+    display: grid; place-items: center; padding: 20px;
+    background: radial-gradient(1200px 700px at 50% -10%, #1b2412 0%, #0b0c0a 55%, #060706 100%);
+    color: var(--text);
+    font: 500 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+
+  /* ---------- Card ---------- */
+  .player {
+    position: relative; overflow: hidden; isolation: isolate;
+    width: min(100%, 1000px, calc((100dvh - 40px) * 16 / 9));
+    aspect-ratio: 16 / 9;
+    border-radius: 26px; background: #000;
+    box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 30px 80px rgba(0,0,0,.65), 0 0 120px rgba(118,185,0,.12);
+    user-select: none; touch-action: manipulation;
+  }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+
+  /* ---------- Overlay (fades while playing) ---------- */
+  .overlay { position: absolute; inset: 0; z-index: 2; transition: opacity .35s ease; }
+  .overlay::before, .overlay::after {
+    content: ""; position: absolute; left: 0; right: 0; pointer-events: none;
+  }
+  .overlay::before { top: 0; height: 130px; background: linear-gradient(rgba(0,0,0,.55), transparent); }
+  .overlay::after { bottom: 0; height: 210px; background: linear-gradient(transparent, rgba(0,0,0,.7)); }
+  .player.idle .overlay { opacity: 0; }
+  .player.idle { cursor: none; }
+
+  .glass {
+    background: var(--glass);
+    border: 1px solid var(--glass-border);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    backdrop-filter: blur(18px) saturate(160%);
+    box-shadow: 0 8px 24px rgba(0,0,0,.25);
+  }
+  button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Top: video selector pills */
+  .pills {
+    position: absolute; z-index: 1; top: 14px; left: 14px; right: 14px;
+    display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px;
+  }
+  .pills::-webkit-scrollbar { display: none; }
+  .pill {
+    flex: 0 0 auto; padding: 8px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+    color: var(--muted); white-space: nowrap; transition: background .2s, color .2s, transform .15s;
+  }
+  .pill:hover { color: var(--text); }
+  .pill:active { transform: scale(.96); }
+  .pill[aria-selected="true"] { background: var(--accent); color: #0a1200; border-color: transparent; }
+
+  /* Center play/pause */
+  .center {
+    position: absolute; z-index: 1; top: 50%; left: 50%; translate: -50% -50%;
+    width: 76px; height: 76px; border-radius: 50%; display: grid; place-items: center;
+    transition: transform .2s ease;
+  }
+  .center:hover { transform: scale(1.06); }
+  .center:active { transform: scale(.95); }
+  .center svg { width: 30px; height: 30px; }
+
+  /* Bottom: title, timeline, mute */
+  .bottom { position: absolute; z-index: 1; left: clamp(12px, 3%, 28px); right: clamp(12px, 3%, 28px); bottom: clamp(10px, 3%, 22px); }
+  @media (max-width: 600px) { .count { display: none; } .center { width: 60px; height: 60px; } }
+  .title { font-size: clamp(14px, 2.2vw, 20px); font-weight: 700; letter-spacing: -.01em; text-shadow: 0 1px 8px rgba(0,0,0,.5); }
+  .count { color: var(--muted); font-size: 12px; margin: 2px 0 12px; }
+  .bar { display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 14px; border-radius: 999px; }
+  .time { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted); min-width: 74px; }
+  .timeline { position: relative; flex: 1; height: 24px; display: flex; align-items: center; cursor: pointer; touch-action: none; }
+  .track { position: relative; width: 100%; height: 4px; border-radius: 4px; background: rgba(255,255,255,.22); transition: height .15s; }
+  .timeline:hover .track, .timeline.drag .track { height: 7px; }
+  .buffer, .fill { position: absolute; inset: 0 auto 0 0; border-radius: inherit; }
+  .buffer { background: rgba(255,255,255,.25); width: 0; }
+  .fill { background: var(--accent); width: 0; }
+  .thumb {
+    position: absolute; top: 50%; left: 0; width: 14px; height: 14px; border-radius: 50%;
+    background: #fff; translate: -50% -50%; box-shadow: 0 2px 8px rgba(0,0,0,.5);
+    transform: scale(0); transition: transform .15s;
+  }
+  .timeline:hover .thumb, .timeline.drag .thumb { transform: scale(1); }
+  .icon-btn { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; flex: none; transition: background .2s; }
+  .icon-btn:hover { background: rgba(255,255,255,.14); }
+  .icon-btn svg { width: 20px; height: 20px; }
+
+  /* Loading spinner */
+  .spinner {
+    position: absolute; z-index: 3; top: 50%; left: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px;
+    border-radius: 50%; border: 3px solid rgba(255,255,255,.2); border-top-color: var(--accent);
+    animation: spin .8s linear infinite; opacity: 0; pointer-events: none; transition: opacity .2s;
+  }
+  .player.loading .spinner { opacity: 1; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .hidden { display: none; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation-duration: 2s !important; } }
+</style>
+</head>
+<body>
+
+<div class="player" id="player" aria-label="Video player">
+  <video id="video" playsinline preload="metadata"></video>
+  <div class="spinner"></div>
+
+  <div class="overlay" id="overlay">
+    <div class="pills glass-none" id="pills" role="tablist" aria-label="Choose video"></div>
+
+    <button class="center glass" id="center" aria-label="Play">
+      <svg id="centerIcon" viewBox="0 0 24 24" fill="currentColor"></svg>
+    </button>
+
+    <div class="bottom">
+      <div class="title" id="title"></div>
+      <div class="count" id="count"></div>
+      <div class="bar glass">
+        <span class="time" id="time">0:00 / 0:00</span>
+        <div class="timeline" id="timeline" role="slider" aria-label="Seek" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="track">
+            <div class="buffer" id="buffer"></div>
+            <div class="fill" id="fill"></div>
+            <div class="thumb" id="thumb"></div>
+          </div>
+        </div>
+        <button class="icon-btn" id="mute" aria-label="Mute"><svg id="muteIcon" viewBox="0 0 24 24" fill="currentColor"></svg></button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  // Videos live in https://github.com/LauGarcia12/NVIDIA_Videos
+  const RAW = "https://raw.githubusercontent.com/LauGarcia12/NVIDIA_Videos/main/";
+  const VIDEOS = [
+    { title: "Physical AI's ChatGPT Moment",    file: "Physical AI's ChatGPT Moment.mp4" },
+    { title: "Humanoid Breakthrough",           file: "Humanoid Breakthrough.mp4" },
+    { title: "Cosmos 3 & GR00T 2",              file: "Cosmos 3 & GR00T 2.mp4" },
+  ];
+  // Local relative path first (works if hosted from the repo / opened from the folder),
+  // GitHub raw URL as fallback.
+  const sources = v => [encodeURI(v.file).replace(/&/g, "%26"), RAW + encodeURIComponent(v.file)];
+
+  const $ = id => document.getElementById(id);
+  const player = $("player"), video = $("video"), pills = $("pills");
+  const ICON = {
+    play:  '<path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z"/>',
+    pause: '<rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/>',
+    vol:   '<path d="M4 9.5v5h3.5l4.5 3.8V5.7L7.5 9.5H4Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+    mute:  '<path d="M4 9.5v5h3.5l4.5 3.8V5.7L7.5 9.5H4Z"/><path d="m16 9.5 5 5m0-5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+  };
+  let index = 0, srcTry = 0, hideTimer;
+
+  const fmt = s => { s = Math.max(0, s || 0); return Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0"); };
+
+  /* ----- Selector pills ----- */
+  VIDEOS.forEach((v, i) => {
+    const b = document.createElement("button");
+    b.className = "pill glass"; b.role = "tab"; b.textContent = v.title;
+    b.onclick = () => load(i, true);
+    pills.appendChild(b);
+  });
+
+  function load(i, autoplay) {
+    index = (i + VIDEOS.length) % VIDEOS.length; srcTry = 0;
+    const v = VIDEOS[index];
+    video.src = sources(v)[0];
+    video.load();
+    $("title").textContent = v.title;
+    $("count").textContent = `${index + 1} of ${VIDEOS.length}`;
+    [...pills.children].forEach((p, k) => p.setAttribute("aria-selected", k === index));
+    pills.children[index].scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+    progress();
+    if (autoplay) video.play().catch(() => {});
+    wake();
+  }
+  video.addEventListener("error", () => {           // fall back to the GitHub raw URL
+    const list = sources(VIDEOS[index]);
+    if (srcTry < list.length - 1) { video.src = list[++srcTry]; video.load(); }
+  });
+
+  /* ----- Play / pause ----- */
+  const toggle = () => video.paused ? video.play().catch(() => {}) : video.pause();
+  $("center").onclick = e => { e.stopPropagation(); toggle(); };
+  video.addEventListener("click", () => { if (player.classList.contains("idle")) wake(); else toggle(); });
+  const syncPlay = () => {
+    const p = !video.paused;
+    $("centerIcon").innerHTML = p ? ICON.pause : ICON.play;
+    $("center").setAttribute("aria-label", p ? "Pause" : "Play");
+    wake();
+  };
+  video.addEventListener("play", syncPlay);
+  video.addEventListener("pause", syncPlay);
+  video.addEventListener("ended", () => load(index + 1, true));
+  video.addEventListener("waiting", () => player.classList.add("loading"));
+  ["playing", "canplay"].forEach(e => video.addEventListener(e, () => player.classList.remove("loading")));
+
+  /* ----- Mute ----- */
+  const syncMute = () => {
+    $("muteIcon").innerHTML = video.muted ? ICON.mute : ICON.vol;
+    $("mute").setAttribute("aria-label", video.muted ? "Unmute" : "Mute");
+  };
+  $("mute").onclick = () => { video.muted = !video.muted; syncMute(); };
+
+  /* ----- Timeline (click + drag scrub) ----- */
+  const tl = $("timeline");
+  let dragging = false;
+  function progress() {
+    const d = video.duration || 0, t = video.currentTime || 0, pct = d ? (t / d) * 100 : 0;
+    $("fill").style.width = pct + "%";
+    $("thumb").style.left = pct + "%";
+    $("time").textContent = `${fmt(t)} / ${fmt(d)}`;
+    tl.setAttribute("aria-valuenow", Math.round(pct));
+    if (d && video.buffered.length) $("buffer").style.width = (video.buffered.end(video.buffered.length - 1) / d) * 100 + "%";
+  }
+  const seekTo = e => {
+    const r = tl.getBoundingClientRect();
+    const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    if (video.duration) video.currentTime = f * video.duration;
+    progress();
+  };
+  tl.addEventListener("pointerdown", e => { dragging = true; tl.classList.add("drag"); tl.setPointerCapture(e.pointerId); seekTo(e); });
+  tl.addEventListener("pointermove", e => { if (dragging) seekTo(e); });
+  const endDrag = () => { dragging = false; tl.classList.remove("drag"); wake(); };
+  tl.addEventListener("pointerup", endDrag);
+  tl.addEventListener("pointercancel", endDrag);
+  tl.addEventListener("keydown", e => {
+    if (e.key === "ArrowRight") video.currentTime += 5;
+    else if (e.key === "ArrowLeft") video.currentTime -= 5;
+    else return;
+    e.preventDefault(); e.stopPropagation();
+  });
+  ["timeupdate", "loadedmetadata", "progress", "durationchange"].forEach(e => video.addEventListener(e, progress));
+
+  /* ----- Auto-hiding overlay ----- */
+  function wake() {
+    player.classList.remove("idle");
+    clearTimeout(hideTimer);
+    if (!video.paused && !dragging) hideTimer = setTimeout(() => {
+      if (!player.matches(":hover") || matchMedia("(hover: none)").matches) player.classList.add("idle");
+    }, 2500);
+  }
+  ["pointermove", "pointerdown", "touchstart"].forEach(e => player.addEventListener(e, wake, { passive: true }));
+  player.addEventListener("pointerleave", () => { if (!video.paused) hideTimer = setTimeout(() => player.classList.add("idle"), 600); });
+
+  /* ----- Keyboard ----- */
+  document.addEventListener("keydown", e => {
+    if (e.target.closest("button")) { if (e.key === " " || e.key === "Enter") return; }
+    switch (e.key) {
+      case " ": case "k": e.preventDefault(); toggle(); break;
+      case "m": $("mute").click(); break;
+      case "ArrowRight": video.currentTime += 5; wake(); break;
+      case "ArrowLeft": video.currentTime -= 5; wake(); break;
+      case "ArrowDown": case "n": load(index + 1, true); break;
+      case "ArrowUp": case "p": load(index - 1, true); break;
+    }
+  });
+
+  syncPlay(); syncMute(); load(0, false);
+})();
+</script>
+</body>
+</html>
